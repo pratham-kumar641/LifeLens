@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="100%" height="100%">
+    <rect width="800" height="600" fill="#f0fdf4" />
+    <rect x="150" y="200" width="500" height="280" rx="12" fill="#dcfce7" stroke="#16a34a" stroke-width="3" />
+    <text x="400" y="120" font-family="system-ui, sans-serif" font-size="28" font-weight="bold" fill="#15803d" text-anchor="middle">Govt Model Senior Secondary School</text>
+    <text x="400" y="160" font-family="system-ui, sans-serif" font-size="18" fill="#166534" text-anchor="middle">Sector 16, Chandigarh &bull; Class of 1965</text>
+    <circle cx="350" cy="340" r="45" fill="#22c55e" />
+    <circle cx="450" cy="340" r="45" fill="#16a34a" />
+    <text x="400" y="440" font-family="system-ui, sans-serif" font-size="20" fill="#14532d" text-anchor="middle">Raj Kumar &amp; Anand Swaroop</text>
+  </svg>
