@@ -9,6 +9,8 @@ const MemoryEvent = require('../models/MemoryEvent');
 const ChatSession = require('../models/ChatSession');
 const embeddingService = require('../services/ai/embeddingService');
 const { connectDB } = require('../config/db');
+const { parseMemoryDate } = require('../utils/dateParser');
+const { seedAnanyaAndRajesh } = require('./seedDemoAnanya');
 
 // Helper to create sample placeholder image / media files
 const ensureSampleMediaFiles = () => {
@@ -375,12 +377,14 @@ const seedDatabase = async () => {
     await MemoryEvent.create({
       patientId: raj._id,
       ...mData,
+      sortDate: parseMemoryDate(mData.date),
       lastEditedBy: 'System Seed (Verified)',
       embedding
     });
   }
 
   console.log(`[Seed] Successfully seeded 6 timeline memory events (including multi-source fused Wedding Memory) for Raj Kumar!`);
+  await seedAnanyaAndRajesh();
   return { success: true, patientId: raj._id, caregiverId: caregiver._id };
 };
 

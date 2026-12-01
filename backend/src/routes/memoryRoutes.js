@@ -1,15 +1,15 @@
 const express = require('express');
 const router = express.Router();
 const memoryController = require('../controllers/memoryController');
-const { protect, requirePatientAccess } = require('../middleware/authMiddleware');
+const { protect, requireCaregiver, requirePatientAccess } = require('../middleware/authMiddleware');
 
 router.use(protect);
 
 router.get('/:patientId', requirePatientAccess, memoryController.getMemories);
 router.get('/:patientId/search', requirePatientAccess, memoryController.searchMemories);
 router.get('/detail/:id', memoryController.getMemoryById);
-router.put('/:id', memoryController.updateMemory);
-router.post('/:id/confirm', memoryController.confirmMemory);
-router.delete('/:id', memoryController.deleteMemory);
+router.put('/:id', requireCaregiver, memoryController.updateMemory);
+router.post('/:id/confirm', requireCaregiver, memoryController.confirmMemory);
+router.delete('/:id', requireCaregiver, memoryController.deleteMemory);
 
 module.exports = router;

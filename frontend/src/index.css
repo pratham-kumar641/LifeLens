@@ -8,8 +8,37 @@
 
   /* High Contrast Elderly Mode Support */
   .elderly-mode {
-    font-size: 1.125rem;
-    line-height: 1.75;
+    font-size: 1.25rem;
+    line-height: 1.8;
+  }
+  .elderly-mode .text-xs {
+    font-size: 1rem !important;
+    line-height: 1.5rem !important;
+  }
+  .elderly-mode .text-sm {
+    font-size: 1.15rem !important;
+    line-height: 1.75rem !important;
+  }
+  .elderly-mode .text-base {
+    font-size: 1.3rem !important;
+    line-height: 1.95rem !important;
+  }
+  .elderly-mode .text-lg {
+    font-size: 1.5rem !important;
+    line-height: 2.1rem !important;
+  }
+  .elderly-mode .text-xl {
+    font-size: 1.75rem !important;
+    line-height: 2.35rem !important;
+  }
+  .elderly-mode .text-2xl {
+    font-size: 2.1rem !important;
+    line-height: 2.6rem !important;
+  }
+  .elderly-mode .text-slate-400,
+  .elderly-mode .text-slate-500,
+  .elderly-mode .text-slate-600 {
+    color: #1e293b !important;
   }
 }
 

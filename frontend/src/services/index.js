@@ -57,8 +57,8 @@ export const timelineService = {
 };
 
 export const chatService = {
-  queryCompanion: async (patientId, question, sender = 'patient') => {
-    const res = await api.post(`/chat/${patientId}`, { question, sender });
+  queryCompanion: async (patientId, question, sender = 'patient', language = 'en') => {
+    const res = await api.post(`/chat/${patientId}`, { question, sender, language });
     return res.data;
   },
   getChatHistory: async (patientId) => {

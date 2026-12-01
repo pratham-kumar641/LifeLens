@@ -2,10 +2,21 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const Patient = require('../models/Patient');
 
+const getJwtSecret = () => {
+  if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('JWT_SECRET environment variable must be set in production.');
+  }
+  return 'lifelens_dev_only_jwt_secret_change_in_prod';
+};
+
 const protect = async (req, res, next) => {
   let token;
   if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
     token = req.headers.authorization.split(' ')[1];
+  } else if (req.query && req.query.token) {
+    // Allow token via query string for authenticated <img>, <audio>, and file links
+    token = req.query.token;
   }
 
   if (!token) {
@@ -18,7 +29,7 @@ const protect = async (req, res, next) => {
   }
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'lifelens_super_secure_jwt_secret_key_2026_dementia_care');
+    const decoded = jwt.verify(token, getJwtSecret());
 
     if (decoded.role === 'patient_mode') {
       req.patientAccess = { patientId: decoded.patientId };
@@ -48,55 +59,88 @@ const protect = async (req, res, next) => {
   }
 };
 
-const requirePatientAccess = async (req, res, next) => {
-  const patientId = req.params.patientId || req.params.id || req.body.patientId;
+/**
+ * Restricts route to authenticated caregivers/admins (blocks patient_mode tokens).
+ */
+const requireCaregiver = (req, res, next) => {
+  if (!req.user || !req.user._id || req.user.role === 'patient' || req.patientAccess) {
+    return res.status(403).json({
+      error: {
+        message: 'Caregiver authentication required for this action.',
+        code: 'CAREGIVER_ONLY'
+      }
+    });
+  }
+  next();
+};
+
+/**
+ * Verifies that the caller (caregiver owner, admin, or matching patient_mode token)
+ * has access to the target patientId.
+ */
+const verifyPatientOwnership = async (req, res, patientId) => {
   if (!patientId) {
-    return res.status(400).json({
+    res.status(400).json({
       error: {
         message: 'Patient ID is required.',
         code: 'PATIENT_ID_REQUIRED'
       }
     });
+    return null;
   }
 
-  try {
-    const patient = await Patient.findById(patientId);
-    if (!patient) {
-      return res.status(404).json({
-        error: {
-          message: 'Patient not found.',
-          code: 'PATIENT_NOT_FOUND'
-        }
-      });
-    }
-
-    // If patient mode token matches
-    if (req.patientAccess && req.patientAccess.patientId === patient._id.toString()) {
-      req.targetPatient = patient;
-      return next();
-    }
-
-    // If caregiver, ensure caregiver owns this patient
-    if (req.user && req.user._id) {
-      if (patient.caregiverId.toString() !== req.user._id.toString() && req.user.role !== 'admin') {
-        return res.status(403).json({
-          error: {
-            message: 'You are not authorized to access this patient profile.',
-            code: 'FORBIDDEN_PATIENT_ACCESS'
-          }
-        });
-      }
-      req.targetPatient = patient;
-      return next();
-    }
-
-    return res.status(403).json({
+  const patient = await Patient.findById(patientId);
+  if (!patient) {
+    res.status(404).json({
       error: {
-        message: 'Unauthorized access.',
-        code: 'UNAUTHORIZED'
+        message: 'Patient not found.',
+        code: 'PATIENT_NOT_FOUND'
       }
     });
+    return null;
+  }
+
+  // If patient mode token matches
+  if (req.patientAccess && req.patientAccess.patientId === patient._id.toString()) {
+    return patient;
+  }
+
+  // If caregiver, ensure caregiver owns this patient
+  if (req.user && req.user._id) {
+    if (patient.caregiverId.toString() !== req.user._id.toString() && req.user.role !== 'admin') {
+      res.status(403).json({
+        error: {
+          message: 'You are not authorized to access this patient profile.',
+          code: 'FORBIDDEN_PATIENT_ACCESS'
+        }
+      });
+      return null;
+    }
+    return patient;
+  }
+
+  res.status(403).json({
+    error: {
+      message: 'Unauthorized access.',
+      code: 'UNAUTHORIZED'
+    }
+  });
+  return null;
+};
+
+const requirePatientAccess = async (req, res, next) => {
+  const patientId = req.params.patientId || req.params.id || req.body.patientId;
+  try {
+    const patient = await verifyPatientOwnership(req, res, patientId);
+    if (!patient) return;
+    req.targetPatient = patient;
+    next();
   } catch (err) {
+    if (err.name === 'CastError') {
+      return res.status(404).json({
+        error: { message: 'Patient not found.', code: 'PATIENT_NOT_FOUND' }
+      });
+    }
     return res.status(500).json({
       error: {
         message: err.message,
@@ -106,4 +150,4 @@ const requirePatientAccess = async (req, res, next) => {
   }
 };
 
-module.exports = { protect, requirePatientAccess };
+module.exports = { protect, requireCaregiver, requirePatientAccess, verifyPatientOwnership, getJwtSecret };

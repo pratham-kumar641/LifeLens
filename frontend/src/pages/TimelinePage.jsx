@@ -1,25 +1,25 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   History,
   Calendar,
   MapPin,
   Users,
-  Sparkles,
   Layers,
   Volume2,
   Image as ImageIcon,
   FileText,
   BotMessageSquare,
   Eye,
-  Sliders,
   CheckCircle2,
   ExternalLink,
-  ChevronDown,
-  ArrowRight
+  Search,
+  Edit3
 } from 'lucide-react';
-import { timelineService } from '../services';
+import { timelineService, memoryService } from '../services';
+import { getMediaUrl } from '../services/api';
 import MemoryFusionModal from '../components/MemoryFusionModal';
+import EditMemoryModal from '../components/EditMemoryModal';
 import { LoadingSpinner, EmptyState } from '../components/LoadingState';
 
 const stageColors = {
@@ -36,28 +36,50 @@ const stageColors = {
 
 const TimelinePage = () => {
   const { id: patientId } = useParams();
+  const navigate = useNavigate();
 
   const [timeline, setTimeline] = useState([]);
   const [patient, setPatient] = useState(null);
   const [loading, setLoading] = useState(true);
   const [selectedFusionMemory, setSelectedFusionMemory] = useState(null);
+  const [editingMemory, setEditingMemory] = useState(null);
   const [highContrastMode, setHighContrastMode] = useState(false);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [stageFilter, setStageFilter] = useState('all');
+
+  const fetchTimeline = async () => {
+    setLoading(true);
+    try {
+      const res = await timelineService.getTimeline(patientId, false);
+      setTimeline(res.timeline || []);
+      setPatient(res.patient);
+    } catch (err) {
+      console.error('Failed to load timeline:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const fetchTimeline = async () => {
-      setLoading(true);
-      try {
-        const res = await timelineService.getTimeline(patientId, false);
-        setTimeline(res.timeline || []);
-        setPatient(res.patient);
-      } catch (err) {
-        console.error('Failed to load timeline:', err);
-      } finally {
-        setLoading(false);
-      }
-    };
     fetchTimeline();
   }, [patientId]);
+
+  const handleSaveMemory = async (memoryId, payload) => {
+    await memoryService.updateMemory(memoryId, payload);
+    fetchTimeline();
+  };
+
+  const filteredTimeline = timeline.filter((evt) => {
+    const matchesStage = stageFilter === 'all' || evt.lifeStage === stageFilter;
+    const q = searchTerm.trim().toLowerCase();
+    const matchesSearch = !q ||
+      evt.eventName?.toLowerCase().includes(q) ||
+      evt.summary?.toLowerCase().includes(q) ||
+      evt.location?.toLowerCase().includes(q) ||
+      evt.date?.toLowerCase().includes(q) ||
+      (evt.people || []).some((p) => p.toLowerCase().includes(q));
+    return matchesStage && matchesSearch;
+  });
 
   if (loading) {
     return <LoadingSpinner message="Constructing patient Digital Memory Twin..." />;
@@ -106,18 +128,51 @@ const TimelinePage = () => {
         </div>
       </div>
 
+      {/* Search & Life Stage Filter */}
+      {timeline.length > 0 && (
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3">
+          <div className="relative">
+            <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Search timeline by event, person, place, or year..."
+              className="w-full pl-10 pr-4 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500 text-xs"
+            />
+          </div>
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            {['all', 'childhood', 'education', 'career', 'marriage', 'family', 'travel', 'achievements', 'friends'].map((st) => (
+              <button
+                key={st}
+                onClick={() => setStageFilter(st)}
+                className={`px-3 py-1 rounded-xl text-[11px] font-bold capitalize whitespace-nowrap transition cursor-pointer ${
+                  stageFilter === st
+                    ? 'bg-teal-700 text-white'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+                }`}
+              >
+                {st}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Visual Chronological Spine */}
-      {timeline.length === 0 ? (
+      {filteredTimeline.length === 0 ? (
         <EmptyState
           icon={History}
-          title="Digital Memory Twin is Empty"
-          description="Caregivers need to review and confirm memories before they appear on the patient's chronological timeline."
-          actionLabel="Go to Memory Builder"
-          onAction={() => window.location.href = `/patients/${patientId}/memories`}
+          title={timeline.length === 0 ? 'Digital Memory Twin is Empty' : 'No matching memories'}
+          description={timeline.length === 0
+            ? "Caregivers need to review and confirm memories before they appear on the patient's chronological timeline."
+            : 'Try clearing your search or selecting a different life stage.'}
+          actionLabel={timeline.length === 0 ? 'Go to Memory Builder' : 'Clear Filters'}
+          onAction={() => timeline.length === 0 ? navigate(`/patients/${patientId}/memories`) : (setSearchTerm(''), setStageFilter('all'))}
         />
       ) : (
         <div className="relative pl-6 sm:pl-10 space-y-8 before:absolute before:left-3.5 sm:before:left-5 before:top-4 before:bottom-4 before:w-1 before:bg-gradient-to-b before:from-teal-500 before:via-indigo-500 before:to-purple-500 before:rounded-full">
-          {timeline.map((event, index) => {
+          {filteredTimeline.map((event, index) => {
             const stageStyle = stageColors[event.lifeStage] || stageColors.other;
             const isMultiSource = event.sourceFiles && event.sourceFiles.length > 1;
 
@@ -159,6 +214,15 @@ const TimelinePage = () => {
                           {event.location}
                         </span>
                       )}
+
+                      <button
+                        onClick={() => setEditingMemory(event)}
+                        className="text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200 flex items-center gap-1 cursor-pointer"
+                        title="Edit memory details"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
                     </div>
                   </div>
 
@@ -210,7 +274,7 @@ const TimelinePage = () => {
                             </div>
                             {file.fileUrl && (
                               <a
-                                href={file.fileUrl}
+                                href={getMediaUrl(file.fileUrl)}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="text-teal-600 hover:text-teal-800 p-1"
@@ -235,6 +299,14 @@ const TimelinePage = () => {
         <MemoryFusionModal
           memory={selectedFusionMemory}
           onClose={() => setSelectedFusionMemory(null)}
+        />
+      )}
+
+      {editingMemory && (
+        <EditMemoryModal
+          memory={editingMemory}
+          onClose={() => setEditingMemory(null)}
+          onSave={handleSaveMemory}
         />
       )}
     </div>

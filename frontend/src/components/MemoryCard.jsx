@@ -13,8 +13,10 @@ import {
   Image as ImageIcon,
   Volume2,
   Video,
-  ExternalLink
+  ExternalLink,
+  AlertTriangle
 } from 'lucide-react';
+import { getMediaUrl } from '../services/api';
 
 const stageColors = {
   childhood: 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -123,6 +125,19 @@ const MemoryCard = ({
           </div>
         </div>
 
+        {/* Uncertainty / Conflict Warning */}
+        {((memory.uncertainFields && memory.uncertainFields.length > 0) || (memory.conflicts && memory.conflicts.length > 0) || memory.needsVerificationReason) && (
+          <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900 flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">Caregiver Verification Needed</p>
+              <p className="text-[11px] text-amber-800">
+                {memory.needsVerificationReason || `Uncertain fields: ${(memory.uncertainFields || []).join(', ')}`}
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Narrative Summary */}
         <p className="text-sm text-slate-700 leading-relaxed bg-slate-50/70 p-3.5 rounded-xl border border-slate-100">
           {memory.summary}
@@ -179,7 +194,7 @@ const MemoryCard = ({
 
                   {file.fileUrl && (
                     <a
-                      href={file.fileUrl}
+                      href={getMediaUrl(file.fileUrl)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="p-1 text-slate-400 hover:text-teal-600 transition"

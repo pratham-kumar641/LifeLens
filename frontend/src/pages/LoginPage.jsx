@@ -7,12 +7,12 @@ const LoginPage = () => {
   const [activeTab, setActiveTab] = useState('caregiver'); // 'caregiver' | 'patient_pin'
   const [email, setEmail] = useState('caregiver@lifelens.health');
   const [password, setPassword] = useState('Lifelens123!');
-  const [patientId, setPatientId] = useState('');
+  const [patientLookup, setPatientLookup] = useState('caregiver@lifelens.health');
   const [pin, setPin] = useState('1234');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const { login, quickDemoLogin, enterPatientPinMode } = useAuth();
+  const { login, quickDemoLogin, quickDemoPatientLogin, enterPatientPinMode } = useAuth();
   const navigate = useNavigate();
 
   const handleCaregiverLogin = async (e) => {
@@ -34,17 +34,30 @@ const LoginPage = () => {
     setError('');
     setLoading(true);
     try {
-      // If patientId not provided, fallback to demo patient ID lookup or ask
-      if (!patientId) {
-        // Quick demo login first to grab first patient id
-        const demo = await quickDemoLogin();
-        navigate('/dashboard');
-        return;
-      }
-      await enterPatientPinMode(patientId, pin);
-      navigate(`/patient-view/${patientId}`);
+      const trimmed = patientLookup.trim();
+      const payload = trimmed.includes('@')
+        ? { caregiverEmail: trimmed, pin }
+        : { patientId: trimmed, pin };
+
+      const data = await enterPatientPinMode(payload);
+      const targetId = data?.patient?.id || data?.patient?._id;
+      navigate(`/patient-view/${targetId}`);
     } catch (err) {
-      setError(err.response?.data?.error?.message || 'Invalid Patient PIN.');
+      setError(err.response?.data?.error?.message || 'Invalid Patient ID / Caregiver Email or PIN.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDemoPatient = async () => {
+    setError('');
+    setLoading(true);
+    try {
+      const data = await quickDemoPatientLogin('1234');
+      const targetId = data?.patient?.id || data?.patient?._id;
+      navigate(`/patient-view/${targetId}`);
+    } catch (err) {
+      setError('Demo patient login failed: ' + (err.response?.data?.error?.message || err.message));
     } finally {
       setLoading(false);
     }
@@ -181,13 +194,26 @@ const LoginPage = () => {
           ) : (
             <form onSubmit={handlePatientPinSubmit} className="space-y-4 text-xs">
               <p className="text-slate-600 text-xs leading-relaxed">
-                Patients can access their personal Digital Memory Twin using their 4-digit PIN.
+                Patients can access their personal Digital Memory Twin using their Caregiver&apos;s Email (or Patient ID) and 4-digit PIN.
               </p>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">4-Digit Patient PIN</label>
+                <label className="block font-bold text-slate-700 mb-1">Caregiver Email or Patient ID *</label>
                 <input
                   type="text"
+                  required
+                  value={patientLookup}
+                  onChange={(e) => setPatientLookup(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
+                  placeholder="caregiver@lifelens.health or Patient ID"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">4-Digit Patient PIN *</label>
+                <input
+                  type="password"
+                  inputMode="numeric"
                   maxLength={4}
                   required
                   value={pin}
@@ -205,6 +231,19 @@ const LoginPage = () => {
                 <KeyRound className="w-4 h-4" />
                 {loading ? 'Verifying PIN...' : 'Access My Memories'}
               </button>
+
+              <button
+                type="button"
+                onClick={handleDemoPatient}
+                disabled={loading}
+                className="w-full bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold py-2 px-4 rounded-xl text-xs transition cursor-pointer"
+              >
+                Demo Patient Access (Raj Kumar • PIN: 1234)
+              </button>
+
+              <p className="text-[11px] text-slate-400 text-center pt-1">
+                Face Recognition login is planned for a future release; caregiver-assisted PIN access is active.
+              </p>
             </form>
           )}
         </div>

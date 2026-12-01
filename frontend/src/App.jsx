@@ -16,14 +16,37 @@ import TimelinePage from './pages/TimelinePage';
 import AICompanionPage from './pages/AICompanionPage';
 import PatientViewPage from './pages/PatientViewPage';
 
-// Protected Route Guard
+// Protected Caregiver Route Guard (blocks patient_mode sessions from caregiver portal)
 const ProtectedRoute = ({ children }) => {
-  const { isAuthenticated, loading } = useAuth();
+  const { user, patientModeData, isPatientMode, loading } = useAuth();
 
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50">
         <LoadingSpinner message="Authenticating LifeLens session..." />
+      </div>
+    );
+  }
+
+  if (isPatientMode && patientModeData) {
+    return <Navigate to={`/patient-view/${patientModeData.id || patientModeData._id}`} replace />;
+  }
+
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+
+  return children;
+};
+
+// Patient View Route Guard (requires either caregiver session or matching patient_mode session)
+const PatientRoute = ({ children }) => {
+  const { isAuthenticated, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-amber-50/40">
+        <LoadingSpinner message="Opening your memories..." />
       </div>
     );
   }
@@ -42,8 +65,15 @@ function AppRoutes() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
 
-      {/* Patient Direct Simplified View (Accessible with PIN) */}
-      <Route path="/patient-view/:id" element={<PatientViewPage />} />
+      {/* Patient Direct Simplified View (Accessible with PIN or Caregiver Preview) */}
+      <Route
+        path="/patient-view/:id"
+        element={
+          <PatientRoute>
+            <PatientViewPage />
+          </PatientRoute>
+        }
+      />
 
       {/* Protected Caregiver App */}
       <Route

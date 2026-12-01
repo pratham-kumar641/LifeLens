@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import {
   HeartHandshake,
@@ -9,29 +9,43 @@ import {
   MapPin,
   Users,
   Sparkles,
-  ArrowLeft,
   Send,
   Loader2,
   Lock,
-  Sun,
-  Moon
+  LogOut,
+  Mic,
+  MicOff,
+  Languages,
+  Eye
 } from 'lucide-react';
 import { timelineService, patientService, chatService } from '../services';
+import { getMediaUrl } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { LoadingSpinner } from '../components/LoadingState';
 
 const PatientViewPage = () => {
   const { id: patientId } = useParams();
   const navigate = useNavigate();
+  const { isPatientMode, logout } = useAuth();
 
   const [activeTab, setActiveTab] = useState('timeline'); // 'timeline' | 'companion'
   const [patient, setPatient] = useState(null);
   const [timeline, setTimeline] = useState([]);
+  const [todaysMemory, setTodaysMemory] = useState(null);
   const [loading, setLoading] = useState(true);
 
   // Companion state in patient view
   const [messages, setMessages] = useState([]);
   const [inputQuestion, setInputQuestion] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
+  const [language, setLanguage] = useState('en'); // 'en' | 'hi'
+  const [elderlyLargeText, setElderlyLargeText] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const recognitionRef = useRef(null);
+
+  const speechSupported =
+    typeof window !== 'undefined' &&
+    Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
 
   useEffect(() => {
     const fetchData = async () => {
@@ -43,6 +57,7 @@ const PatientViewPage = () => {
         ]);
         setPatient(patRes.patient);
         setTimeline(timeRes.timeline || []);
+        setTodaysMemory(timeRes.todaysMemory || null);
 
         setMessages([
           {
@@ -58,12 +73,31 @@ const PatientViewPage = () => {
       }
     };
     fetchData();
+
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
   }, [patientId]);
 
-  const speak = (text) => {
+  const speak = (text, langOverride = language) => {
     if (!('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = langOverride === 'hi' ? 'hi-IN' : 'en-US';
+    const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+    const matchingVoice = voices.find((v) =>
+      v.lang.toLowerCase().startsWith(langOverride === 'hi' ? 'hi' : 'en')
+    );
+    if (matchingVoice) utterance.voice = matchingVoice;
     utterance.rate = 0.88;
     utterance.pitch = 1.0;
     window.speechSynthesis.speak(utterance);
@@ -78,7 +112,7 @@ const PatientViewPage = () => {
     setChatLoading(true);
 
     try {
-      const res = await chatService.queryCompanion(patientId, q, 'patient');
+      const res = await chatService.queryCompanion(patientId, q, 'patient', language);
       setMessages((prev) => [
         ...prev,
         {
@@ -87,18 +121,56 @@ const PatientViewPage = () => {
           sources: res.data.sources
         }
       ]);
-      speak(res.data.answer);
+      speak(res.data.answer, language);
     } catch {
       setMessages((prev) => [
         ...prev,
         {
           sender: 'assistant',
-          text: "I couldn't recall that right now. Let's try another question about your life."
+          text:
+            language === 'hi'
+              ? 'अभी मुझे वह याद नहीं आ रहा है। कृपया अपने जीवन से जुड़ा कोई और सवाल पूछें।'
+              : "I couldn't recall that right now. Let's try another question about your life."
         }
       ]);
     } finally {
       setChatLoading(false);
     }
+  };
+
+  const handleExitPatientMode = () => {
+    logout();
+    navigate('/login');
+  };
+
+  const toggleVoiceInput = () => {
+    if (!speechSupported) return;
+
+    if (isListening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setIsListening(false);
+      return;
+    }
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const recognition = new SpeechRecognition();
+    recognition.lang = language === 'hi' ? 'hi-IN' : 'en-US';
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+
+    recognition.onstart = () => setIsListening(true);
+    recognition.onend = () => setIsListening(false);
+    recognition.onerror = () => setIsListening(false);
+    recognition.onresult = (event) => {
+      const transcript = event.results?.[0]?.[0]?.transcript;
+      if (transcript && transcript.trim()) {
+        setInputQuestion(transcript);
+        handleSendChat(transcript);
+      }
+    };
+
+    recognitionRef.current = recognition;
+    recognition.start();
   };
 
   if (loading) {
@@ -110,7 +182,7 @@ const PatientViewPage = () => {
   }
 
   return (
-    <div className="min-h-screen bg-[#fbfaf6] text-slate-900 flex flex-col justify-between">
+    <div className={`min-h-screen bg-[#fbfaf6] text-slate-900 flex flex-col justify-between ${elderlyLargeText ? 'elderly-mode' : ''}`}>
       {/* Elderly High-Readability Header */}
       <header className="bg-white border-b-2 border-amber-200 sticky top-0 z-40 px-6 py-4 shadow-sm">
         <div className="max-w-5xl mx-auto flex items-center justify-between">
@@ -129,7 +201,21 @@ const PatientViewPage = () => {
           </div>
 
           {/* Navigation Pill Switches */}
-          <div className="flex items-center space-x-3">
+          <div className="flex items-center space-x-2 sm:space-x-3 flex-wrap gap-y-2">
+            <button
+              type="button"
+              onClick={() => setElderlyLargeText(!elderlyLargeText)}
+              className={`px-3 py-2.5 rounded-2xl font-extrabold text-xs sm:text-sm transition cursor-pointer flex items-center gap-1.5 border ${
+                elderlyLargeText
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-md'
+                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+              }`}
+              title="Toggle Elderly Large Text"
+            >
+              <Eye className="w-4 h-4" />
+              <span>{elderlyLargeText ? 'Standard Text' : 'Elderly Large Text'}</span>
+            </button>
+
             <button
               onClick={() => setActiveTab('timeline')}
               className={`px-4 py-2.5 rounded-2xl font-extrabold text-sm transition cursor-pointer flex items-center gap-2 ${
@@ -154,13 +240,24 @@ const PatientViewPage = () => {
               <span>Talk to Companion</span>
             </button>
 
-            <Link
-              to="/dashboard"
-              title="Return to Caregiver Portal"
-              className="p-2.5 text-slate-400 hover:text-slate-800 rounded-2xl hover:bg-slate-100 transition cursor-pointer"
-            >
-              <Lock className="w-5 h-5" />
-            </Link>
+            {isPatientMode ? (
+              <button
+                onClick={handleExitPatientMode}
+                title="Sign Out"
+                className="px-3.5 py-2.5 text-slate-600 hover:text-rose-700 bg-slate-100 hover:bg-rose-50 rounded-2xl transition cursor-pointer flex items-center gap-1.5 text-sm font-bold"
+              >
+                <LogOut className="w-4 h-4" />
+                <span className="hidden sm:inline">Exit</span>
+              </button>
+            ) : (
+              <Link
+                to="/dashboard"
+                title="Return to Caregiver Portal"
+                className="p-2.5 text-slate-400 hover:text-slate-800 rounded-2xl hover:bg-slate-100 transition cursor-pointer"
+              >
+                <Lock className="w-5 h-5" />
+              </Link>
+            )}
           </div>
         </div>
       </header>
@@ -177,6 +274,70 @@ const PatientViewPage = () => {
                 Tap the speaker icon on any memory to listen to it read aloud.
               </p>
             </div>
+
+            {/* Today's Memory Spotlight */}
+            {todaysMemory && (
+              <div className="bg-gradient-to-br from-amber-50 via-white to-teal-50 rounded-3xl border-2 border-amber-300 p-6 sm:p-8 shadow-md space-y-4">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <span className="inline-flex items-center gap-2 bg-amber-100 text-amber-900 border border-amber-300 px-3.5 py-1.5 rounded-full text-xs font-extrabold uppercase tracking-wider">
+                    <Sparkles className="w-4 h-4 text-amber-600" />
+                    Today&apos;s Memory
+                  </span>
+                  <button
+                    onClick={() => speak(`Today's Memory: ${todaysMemory.eventName}. ${todaysMemory.summary}`)}
+                    className="bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm px-4 py-2 rounded-xl flex items-center gap-2 transition cursor-pointer shadow-xs"
+                  >
+                    <Volume2 className="w-4 h-4" />
+                    <span>Listen to Today&apos;s Memory</span>
+                  </button>
+                </div>
+
+                <h3 className="text-2xl sm:text-3xl font-black text-slate-900 leading-tight">
+                  {todaysMemory.eventName}
+                </h3>
+
+                <p className="text-base sm:text-lg text-slate-700 leading-relaxed font-medium">
+                  {todaysMemory.summary}
+                </p>
+
+                {todaysMemory.sourceFiles?.some((f) => f.fileType === 'image') && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    {todaysMemory.sourceFiles
+                      .filter((f) => f.fileType === 'image')
+                      .slice(0, 2)
+                      .map((f, fIdx) => (
+                        <img
+                          key={f._id || fIdx}
+                          src={getMediaUrl(f.fileUrl)}
+                          alt={f.title || todaysMemory.eventName}
+                          className="w-full h-52 object-cover rounded-2xl border border-amber-200 shadow-xs"
+                        />
+                      ))}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-4 text-sm font-semibold text-slate-600 pt-1">
+                  {todaysMemory.date && (
+                    <span className="flex items-center gap-1.5">
+                      <Calendar className="w-4 h-4 text-amber-600" />
+                      {todaysMemory.date}
+                    </span>
+                  )}
+                  {todaysMemory.location && (
+                    <span className="flex items-center gap-1.5">
+                      <MapPin className="w-4 h-4 text-rose-500" />
+                      {todaysMemory.location}
+                    </span>
+                  )}
+                  {todaysMemory.people && todaysMemory.people.length > 0 && (
+                    <span className="flex items-center gap-1.5">
+                      <Users className="w-4 h-4 text-indigo-600" />
+                      With: {todaysMemory.people.join(', ')}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className="space-y-6">
               {timeline.map((evt, idx) => (
@@ -207,6 +368,22 @@ const PatientViewPage = () => {
                     {evt.summary}
                   </p>
 
+                  {evt.sourceFiles?.some((f) => f.fileType === 'image') && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      {evt.sourceFiles
+                        .filter((f) => f.fileType === 'image')
+                        .slice(0, 4)
+                        .map((f, fIdx) => (
+                          <img
+                            key={f._id || fIdx}
+                            src={getMediaUrl(f.fileUrl)}
+                            alt={f.title || evt.eventName}
+                            className="w-full h-48 object-cover rounded-2xl border border-slate-200"
+                          />
+                        ))}
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap items-center gap-4 text-sm font-semibold text-slate-600 pt-1">
                     {evt.location && (
                       <span className="flex items-center gap-1.5">
@@ -228,7 +405,34 @@ const PatientViewPage = () => {
           </div>
         ) : (
           <div className="space-y-6">
-            <div className="bg-white rounded-3xl border-2 border-slate-200 shadow-md p-6 h-[550px] flex flex-col justify-between">
+            <div className="bg-white rounded-3xl border-2 border-slate-200 shadow-md p-6 h-[580px] flex flex-col justify-between">
+              {/* Language Selector Bar */}
+              <div className="flex items-center justify-between pb-3 mb-2 border-b border-slate-100">
+                <span className="text-xs font-extrabold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                  <Languages className="w-4 h-4 text-indigo-600" />
+                  <span>Language / भाषा</span>
+                </span>
+                <div className="flex items-center bg-slate-100 rounded-xl p-1 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setLanguage('en')}
+                    className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
+                      language === 'en' ? 'bg-indigo-700 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    English
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLanguage('hi')}
+                    className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
+                      language === 'hi' ? 'bg-indigo-700 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    हिंदी (Hindi)
+                  </button>
+                </div>
+              </div>
               {/* Message List */}
               <div className="flex-1 overflow-y-auto space-y-4 pr-2">
                 {messages.map((m, idx) => (
@@ -244,6 +448,22 @@ const PatientViewPage = () => {
                       }`}
                     >
                       <p>{m.text}</p>
+                      {m.sources && m.sources.some((s) => s.media && s.media.some((med) => med.fileType === 'image')) && (
+                        <div className="flex flex-wrap gap-2 mt-3">
+                          {m.sources
+                            .flatMap((s) => s.media || [])
+                            .filter((med) => med.fileType === 'image')
+                            .slice(0, 3)
+                            .map((med, mIdx) => (
+                              <img
+                                key={med.id || mIdx}
+                                src={getMediaUrl(med.fileUrl)}
+                                alt={med.title || 'Memory photo'}
+                                className="w-32 h-24 object-cover rounded-2xl border border-teal-200 shadow-2xs"
+                              />
+                            ))}
+                        </div>
+                      )}
                       {m.sender === 'assistant' && (
                         <button
                           onClick={() => speak(m.text)}
@@ -288,22 +508,48 @@ const PatientViewPage = () => {
               </div>
 
               {/* Chat Input */}
-              <div className="pt-3 flex gap-2">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSendChat();
+                }}
+                className="pt-3 flex gap-2"
+              >
                 <input
                   type="text"
                   value={inputQuestion}
                   onChange={(e) => setInputQuestion(e.target.value)}
-                  placeholder="Type a question (e.g., 'Who was at my wedding?')..."
+                  disabled={chatLoading}
+                  placeholder={
+                    language === 'hi'
+                      ? 'सवाल लिखें या बोलें (जैसे "मेरी शादी के बारे में बताइए")...'
+                      : "Type or speak a question (e.g., 'Who was at my wedding?')..."
+                  }
                   className="flex-1 px-4 py-3.5 rounded-2xl border-2 border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-600 text-base font-semibold"
                 />
+                {speechSupported && (
+                  <button
+                    type="button"
+                    onClick={toggleVoiceInput}
+                    disabled={chatLoading}
+                    title={isListening ? 'Stop Listening' : 'Speak Your Question'}
+                    className={`px-4 rounded-2xl font-bold text-sm flex items-center justify-center cursor-pointer transition ${
+                      isListening
+                        ? 'bg-rose-600 text-white animate-pulse'
+                        : 'bg-teal-100 hover:bg-teal-200 text-teal-900'
+                    }`}
+                  >
+                    {isListening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+                  </button>
+                )}
                 <button
-                  onClick={() => handleSendChat()}
+                  type="submit"
                   disabled={!inputQuestion.trim() || chatLoading}
                   className="bg-indigo-700 hover:bg-indigo-800 text-white px-6 rounded-2xl font-bold text-sm flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
                 >
                   <Send className="w-5 h-5" />
                 </button>
-              </div>
+              </form>
             </div>
           </div>
         )}

@@ -24,14 +24,24 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response && error.response.status === 401) {
-      const isAuthRoute = window.location.pathname.includes('/login') || window.location.pathname.includes('/register') || window.location.pathname.includes('/patient-view');
+      const isAuthRoute = window.location.pathname.includes('/login') || window.location.pathname.includes('/register');
       if (!isAuthRoute) {
         localStorage.removeItem('lifelens_token');
         localStorage.removeItem('lifelens_user');
+        localStorage.removeItem('lifelens_patient_mode');
       }
     }
     return Promise.reject(error);
   }
 );
+
+export const getMediaUrl = (fileUrl) => {
+  if (!fileUrl) return '';
+  if (fileUrl.startsWith('http://') || fileUrl.startsWith('https://')) return fileUrl;
+  const token = localStorage.getItem('lifelens_token');
+  if (!token) return fileUrl;
+  const sep = fileUrl.includes('?') ? '&' : '?';
+  return `${fileUrl}${sep}token=${encodeURIComponent(token)}`;
+};
 
 export default api;

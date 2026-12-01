@@ -6,6 +6,7 @@ const speechService = require('../services/ai/speechService');
 const ocrService = require('../services/ai/ocrService');
 const llmService = require('../services/ai/llmService');
 const memoryBuilder = require('../services/ai/memoryBuilder');
+const { verifyPatientOwnership } = require('../middleware/authMiddleware');
 
 /**
  * Internal helper to run the complete AI pipeline on a single MediaFile
@@ -94,6 +95,15 @@ exports.executeAiPipelineForMediaFile = executeAiPipelineForMediaFile;
 exports.processMediaFile = async (req, res, next) => {
   try {
     const { mediaFileId } = req.params;
+    const mediaFile = await MediaFile.findById(mediaFileId);
+    if (!mediaFile) {
+      return res.status(404).json({
+        error: { message: 'MediaFile not found.', code: 'MEDIA_NOT_FOUND' }
+      });
+    }
+    const patient = await verifyPatientOwnership(req, res, mediaFile.patientId);
+    if (!patient) return;
+
     const result = await executeAiPipelineForMediaFile(mediaFileId);
     res.status(200).json({
       success: true,
@@ -132,16 +142,21 @@ exports.processAllForPatient = async (req, res, next) => {
   }
 };
 
+const { resolveProvider } = require('../services/ai/providerClient');
+
 exports.getAiConfigStatus = (req, res) => {
+  const providers = {
+    vision: resolveProvider(process.env.VISION_PROVIDER || 'mock'),
+    speech: resolveProvider(process.env.SPEECH_PROVIDER || 'mock'),
+    ocr: resolveProvider(process.env.OCR_PROVIDER || 'mock'),
+    llm: resolveProvider(process.env.LLM_PROVIDER || 'mock'),
+    embedding: resolveProvider(process.env.EMBEDDING_PROVIDER || 'mock')
+  };
+  const isMockMode = Object.values(providers).every((p) => p === 'mock');
+
   res.status(200).json({
     success: true,
-    providers: {
-      vision: process.env.VISION_PROVIDER || 'mock',
-      speech: process.env.SPEECH_PROVIDER || 'mock',
-      ocr: process.env.OCR_PROVIDER || 'mock',
-      llm: process.env.LLM_PROVIDER || 'mock',
-      embedding: process.env.EMBEDDING_PROVIDER || 'mock'
-    },
-    isMockMode: !process.env.OPENAI_API_KEY && !process.env.GEMINI_API_KEY
+    providers,
+    isMockMode
   });
 };

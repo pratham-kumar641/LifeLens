@@ -2,7 +2,10 @@ const express = require('express');
 const cors = require('cors');
 const morgan = require('morgan');
 const path = require('path');
+const fs = require('fs');
 const errorHandler = require('./middleware/errorHandler');
+const { protect, verifyPatientOwnership } = require('./middleware/authMiddleware');
+const MediaFile = require('./models/MediaFile');
 
 // Route imports
 const authRoutes = require('./routes/authRoutes');
@@ -17,9 +20,20 @@ const seedRoutes = require('./routes/seedRoutes');
 
 const app = express();
 
+const allowedOrigins = [
+  process.env.FRONTEND_URL,
+  'http://localhost:5173',
+  'http://127.0.0.1:5173'
+].filter(Boolean);
+
 // Middlewares
 app.use(cors({
-  origin: true,
+  origin: (origin, cb) => {
+    if (!origin || allowedOrigins.includes(origin)) {
+      return cb(null, true);
+    }
+    return cb(new Error('Not allowed by CORS'));
+  },
   credentials: true
 }));
 app.use(express.json({ limit: '30mb' }));
@@ -29,9 +43,35 @@ if (process.env.NODE_ENV !== 'test') {
   app.use(morgan('dev'));
 }
 
-// Serve uploaded multimedia files
+// Serve uploaded multimedia files ONLY to authorized caregivers or matching patient_mode sessions
 const uploadsPath = path.join(__dirname, '../uploads');
-app.use('/uploads', express.static(uploadsPath));
+app.get('/uploads/:filename', protect, async (req, res, next) => {
+  try {
+    const safeFilename = path.basename(req.params.filename);
+    const fileUrl = `/uploads/${safeFilename}`;
+    const mediaFile = await MediaFile.findOne({ fileUrl });
+
+    if (!mediaFile) {
+      return res.status(404).json({
+        error: { message: 'Media file not found.', code: 'FILE_NOT_FOUND' }
+      });
+    }
+
+    const patient = await verifyPatientOwnership(req, res, mediaFile.patientId);
+    if (!patient) return;
+
+    const fullPath = path.join(uploadsPath, safeFilename);
+    if (!fs.existsSync(fullPath)) {
+      return res.status(404).json({
+        error: { message: 'File missing on disk.', code: 'FILE_MISSING' }
+      });
+    }
+
+    return res.sendFile(fullPath);
+  } catch (err) {
+    next(err);
+  }
+});
 
 // Health Check
 app.get('/api/health', (req, res) => {

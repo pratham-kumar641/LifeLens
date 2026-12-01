@@ -9,8 +9,9 @@ export const authService = {
     const res = await api.post('/auth/login', credentials);
     return res.data;
   },
-  patientPinLogin: async (patientId, pin) => {
-    const res = await api.post('/auth/patient-pin-login', { patientId, pin });
+  patientPinLogin: async (payload) => {
+    const body = typeof payload === 'object' ? payload : { patientId: payload, pin: arguments[1] };
+    const res = await api.post('/auth/patient-pin-login', body);
     return res.data;
   },
   getMe: async () => {

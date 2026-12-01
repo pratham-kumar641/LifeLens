@@ -7,7 +7,7 @@ const llmService = require('../services/ai/llmService');
 exports.queryCompanion = async (req, res, next) => {
   try {
     const { patientId } = req.params;
-    const { question, sender = 'patient' } = req.body;
+    const { question, sender = 'patient', language = 'en' } = req.body;
 
     if (!question || !question.trim()) {
       return res.status(400).json({
@@ -25,17 +25,23 @@ exports.queryCompanion = async (req, res, next) => {
     // 1. Generate query embedding
     const queryEmbedding = await embeddingService.embed(question);
 
-    // 2. Vector search across ONLY caregiver-reviewed confirmed memories
-    const retrievedScoredEvents = await vectorStore.query(queryEmbedding, 4, {
-      patientId,
-      caregiverReviewed: true
-    });
+    // 2. Vector + keyword hybrid search across ONLY caregiver-reviewed confirmed memories
+    const retrievedScoredEvents = await vectorStore.query(
+      queryEmbedding,
+      4,
+      {
+        patientId,
+        caregiverReviewed: true
+      },
+      question.trim()
+    );
 
     // 3. Grounded LLM Memory Answer
     const { answer, usedEventIds, sources } = await llmService.answerQuestion(
       question.trim(),
       retrievedScoredEvents,
-      patient
+      patient,
+      language
     );
 
     // 4. Save to chat session history
@@ -53,6 +59,7 @@ exports.queryCompanion = async (req, res, next) => {
         id: chatRecord._id,
         question: chatRecord.question,
         answer: chatRecord.answer,
+        language: language === 'hi' ? 'hi' : 'en',
         sources,
         timestamp: chatRecord.timestamp
       }
@@ -66,7 +73,11 @@ exports.getChatHistory = async (req, res, next) => {
   try {
     const { patientId } = req.params;
     const history = await ChatSession.find({ patientId })
-      .populate('retrievedEventIds', 'eventName date location lifeStage')
+      .populate({
+        path: 'retrievedEventIds',
+        select: 'eventName date location lifeStage sourceFiles',
+        populate: { path: 'sourceFiles', select: 'fileType fileUrl title originalName' }
+      })
       .sort({ timestamp: 1 });
 
     res.status(200).json({

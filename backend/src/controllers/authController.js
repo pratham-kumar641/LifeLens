@@ -2,16 +2,17 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const Patient = require('../models/Patient');
+const { getJwtSecret } = require('../middleware/authMiddleware');
 
 const generateToken = (id, role = 'caregiver', extra = {}) => {
-  return jwt.sign({ id, role, ...extra }, process.env.JWT_SECRET || 'lifelens_super_secure_jwt_secret_key_2026_dementia_care', {
+  return jwt.sign({ id, role, ...extra }, getJwtSecret(), {
     expiresIn: '30d'
   });
 };
 
 exports.register = async (req, res, next) => {
   try {
-    const { name, email, password, role } = req.body;
+    const { name, email, password } = req.body;
 
     if (!name || !email || !password) {
       return res.status(400).json({
@@ -19,7 +20,14 @@ exports.register = async (req, res, next) => {
       });
     }
 
-    const existing = await User.findOne({ email: email.toLowerCase() });
+    if (typeof password !== 'string' || password.length < 6) {
+      return res.status(400).json({
+        error: { message: 'Password must be at least 6 characters long.', code: 'WEAK_PASSWORD' }
+      });
+    }
+
+    const normalizedEmail = email.toString().trim().toLowerCase();
+    const existing = await User.findOne({ email: normalizedEmail });
     if (existing) {
       return res.status(400).json({
         error: { message: 'An account with this email already exists.', code: 'EMAIL_ALREADY_EXISTS' }
@@ -29,11 +37,12 @@ exports.register = async (req, res, next) => {
     const salt = await bcrypt.genSalt(10);
     const passwordHash = await bcrypt.hash(password, salt);
 
+    // Always assign 'caregiver' on public registration to prevent privilege escalation
     const user = await User.create({
-      name,
-      email: email.toLowerCase(),
+      name: name.toString().trim(),
+      email: normalizedEmail,
       passwordHash,
-      role: role || 'caregiver'
+      role: 'caregiver'
     });
 
     const token = generateToken(user._id, user.role);
@@ -107,29 +116,38 @@ exports.getMe = async (req, res, next) => {
 
 exports.patientPinLogin = async (req, res, next) => {
   try {
-    const { patientId, pin } = req.body;
-    if (!patientId || !pin) {
+    const { patientId, caregiverEmail, patientName, pin } = req.body;
+    if (!pin || (!patientId && !caregiverEmail)) {
       return res.status(400).json({
-        error: { message: 'Patient ID and PIN are required.', code: 'PIN_REQUIRED' }
+        error: { message: 'Patient ID (or Caregiver Email) and 4-digit PIN are required.', code: 'PIN_REQUIRED' }
       });
     }
 
-    const patient = await Patient.findById(patientId);
-    if (!patient) {
-      return res.status(404).json({
-        error: { message: 'Patient not found.', code: 'PATIENT_NOT_FOUND' }
-      });
+    const cleanPin = pin.toString().trim();
+    let patient = null;
+
+    if (patientId) {
+      patient = await Patient.findById(patientId.toString().trim());
+    } else if (caregiverEmail) {
+      const caregiver = await User.findOne({ email: caregiverEmail.toString().trim().toLowerCase() });
+      if (caregiver) {
+        const query = { caregiverId: caregiver._id, patientPin: cleanPin };
+        if (patientName && patientName.trim()) {
+          query.name = new RegExp(`^${patientName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i');
+        }
+        patient = await Patient.findOne(query);
+      }
     }
 
-    if (patient.patientPin && patient.patientPin !== pin) {
+    if (!patient || !patient.patientPin || patient.patientPin !== cleanPin) {
       return res.status(401).json({
-        error: { message: 'Incorrect PIN for this patient.', code: 'INVALID_PIN' }
+        error: { message: 'Invalid patient credentials or incorrect PIN.', code: 'INVALID_PIN' }
       });
     }
 
     const token = jwt.sign(
       { patientId: patient._id, role: 'patient_mode' },
-      process.env.JWT_SECRET || 'lifelens_super_secure_jwt_secret_key_2026_dementia_care',
+      getJwtSecret(),
       { expiresIn: '7d' }
     );
 
@@ -138,6 +156,7 @@ exports.patientPinLogin = async (req, res, next) => {
       token,
       patient: {
         id: patient._id,
+        _id: patient._id,
         name: patient.name,
         profilePhoto: patient.profilePhoto,
         relationship: patient.relationship

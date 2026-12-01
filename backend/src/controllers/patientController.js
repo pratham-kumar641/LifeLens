@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const Patient = require('../models/Patient');
 const MemoryEvent = require('../models/MemoryEvent');
 const MediaFile = require('../models/MediaFile');
@@ -93,10 +95,18 @@ exports.getPatientById = async (req, res, next) => {
     const pendingReviewMemories = await MemoryEvent.countDocuments({ patientId: patient._id, caregiverReviewed: false });
     const totalFiles = await MediaFile.countDocuments({ patientId: patient._id });
 
+    const patientObj = patient.toObject();
+    // Strip caregiver-only sensitive fields when accessed in patient_mode
+    if (req.patientAccess) {
+      delete patientObj.patientPin;
+      delete patientObj.medicalNotes;
+      delete patientObj.caregiverId;
+    }
+
     res.status(200).json({
       success: true,
       patient: {
-        ...patient.toObject(),
+        ...patientObj,
         stats: {
           totalMemories,
           confirmedMemories,
@@ -160,6 +170,20 @@ exports.deletePatient = async (req, res, next) => {
       return res.status(403).json({
         error: { message: 'Not authorized to delete this patient.', code: 'FORBIDDEN' }
       });
+    }
+
+    // Cascade delete physical uploaded files (skip shared sample_* demo files)
+    const mediaFiles = await MediaFile.find({ patientId: patient._id });
+    for (const mf of mediaFiles) {
+      if (mf.fileUrl && mf.fileUrl.startsWith('/uploads/')) {
+        const filename = path.basename(mf.fileUrl);
+        if (!filename.startsWith('sample_')) {
+          const diskPath = path.join(__dirname, '../../uploads', filename);
+          if (fs.existsSync(diskPath)) {
+            fs.unlink(diskPath, () => {});
+          }
+        }
+      }
     }
 
     // Cascade delete related records

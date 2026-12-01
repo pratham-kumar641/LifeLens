@@ -1,11 +1,11 @@
-/**
- * Embedding Service (Pluggable Provider)
- * Supports OpenAI text-embedding-3-small or high-fidelity deterministic semantic vector hashing.
- */
+const { resolveProvider, callOpenAIEmbedding, callGeminiEmbedding } = require('./providerClient');
+const { tokenizeForSearch } = require('../../utils/textTokenizer');
 
+/**
+ * Embedding Service (Pluggable OpenAI / Gemini / Deterministic Local Fallback)
+ */
 class EmbeddingService {
   constructor() {
-    this.provider = process.env.EMBEDDING_PROVIDER || 'mock';
     this.dimension = 128;
   }
 
@@ -14,78 +14,43 @@ class EmbeddingService {
       return new Array(this.dimension).fill(0);
     }
 
-    const activeProvider = (this.provider === 'mock' || !process.env.OPENAI_API_KEY)
-      ? 'mock'
-      : this.provider;
+    const activeProvider = resolveProvider(process.env.EMBEDDING_PROVIDER || 'mock');
 
-    if (activeProvider === 'mock') {
-      return this._mockEmbed(text);
+    if (activeProvider === 'openai') {
+      try {
+        const vec = await callOpenAIEmbedding(text);
+        if (vec.length > 0) return vec;
+      } catch (err) {
+        console.warn(`[EmbeddingService] OpenAI embed failed (${err.message}). Falling back to local vector.`);
+      }
+    } else if (activeProvider === 'gemini') {
+      try {
+        const vec = await callGeminiEmbedding(text);
+        if (vec.length > 0) return vec;
+      } catch (err) {
+        console.warn(`[EmbeddingService] Gemini embed failed (${err.message}). Falling back to local vector.`);
+      }
     }
 
-    try {
-      // OpenAI Embedding if configured
-      return this._mockEmbed(text);
-    } catch (err) {
-      console.warn(`[EmbeddingService] Real embed failed (${err.message}). Using mock.`);
-      return this._mockEmbed(text);
-    }
+    return this._localHashEmbed(text);
   }
 
-  _mockEmbed(text) {
-    // Generate a robust deterministic semantic vector using semantic keyword weighting + token hashing
-    const normalized = text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ');
-    const tokens = normalized.split(/\s+/).filter(t => t.length > 1);
+  _localHashEmbed(text) {
+    const tokens = tokenizeForSearch(text, 2);
 
     const vector = new Array(this.dimension).fill(0);
 
-    // Concept dictionary for key memory domains
-    const concepts = {
-      wedding: [0, 1, 2, 3],
-      marriage: [0, 1, 2, 4],
-      sunita: [0, 2, 5, 6],
-      wife: [0, 2, 5],
-      chandigarh: [7, 8, 9],
-      childhood: [10, 11, 12],
-      school: [10, 12, 13],
-      anand: [13, 14, 15],
-      college: [16, 17, 18],
-      pec: [16, 17, 19],
-      job: [20, 21, 22],
-      work: [20, 21, 23],
-      pseb: [20, 22, 24],
-      engineer: [21, 22, 25],
-      rahul: [26, 27, 28],
-      son: [26, 27, 29],
-      family: [27, 28, 30],
-      award: [31, 32, 33],
-      career: [20, 31, 34],
-      travel: [35, 36, 37],
-      shimla: [35, 37, 38],
-      pgi: [26, 39, 40]
-    };
-
     tokens.forEach((token) => {
-      // Concept matching boost
-      if (concepts[token]) {
-        concepts[token].forEach(idx => {
-          vector[idx % this.dimension] += 2.5;
-        });
-      }
-
-      // Hash buckets
       let h1 = 0;
       let h2 = 0;
       for (let i = 0; i < token.length; i++) {
         h1 = (h1 * 31 + token.charCodeAt(i)) >>> 0;
         h2 = (h2 * 37 + token.charCodeAt(i) * (i + 1)) >>> 0;
       }
-      const idx1 = h1 % this.dimension;
-      const idx2 = h2 % this.dimension;
-      vector[idx1] += 1.0;
-      vector[idx2] += 0.5;
+      vector[h1 % this.dimension] += 1.0;
+      vector[h2 % this.dimension] += 0.5;
     });
 
-    // L2 Normalize
     let norm = 0;
     for (let i = 0; i < this.dimension; i++) {
       norm += vector[i] * vector[i];

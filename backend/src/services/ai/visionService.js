@@ -1,96 +1,142 @@
+const fs = require('fs');
+const path = require('path');
+const { resolveProvider, getMimeType, callOpenAIChat, callGeminiGenerate } = require('./providerClient');
+
 /**
- * Vision AI Service (Pluggable Provider)
- * Supports OpenAI GPT-4o-mini / Gemini Vision / Deterministic Mock
+ * Vision AI Service (Pluggable OpenAI / Gemini / Honest Fallback)
  */
-
 class VisionService {
-  constructor() {
-    this.provider = process.env.VISION_PROVIDER || 'mock';
-  }
-
   async analyzeImage(filePath, metadata = {}, patientContext = {}) {
-    const activeProvider = (this.provider === 'mock' || (!process.env.OPENAI_API_KEY && !process.env.GEMINI_API_KEY))
-      ? 'mock'
-      : this.provider;
-
+    const activeProvider = resolveProvider(process.env.VISION_PROVIDER || 'mock');
     console.log(`[VisionService] Running image analysis using provider: ${activeProvider}`);
 
-    if (activeProvider === 'mock') {
-      return this._mockAnalyze(filePath, metadata, patientContext);
+    if (activeProvider === 'openai') {
+      try {
+        return await this._openAiAnalyze(filePath, metadata, patientContext);
+      } catch (err) {
+        console.warn(`[VisionService] OpenAI Vision failed (${err.message}). Falling back to metadata/offline extraction.`);
+      }
+    } else if (activeProvider === 'gemini') {
+      try {
+        return await this._geminiAnalyze(filePath, metadata, patientContext);
+      } catch (err) {
+        console.warn(`[VisionService] Gemini Vision failed (${err.message}). Falling back to metadata/offline extraction.`);
+      }
     }
 
-    // Example real provider implementation stub for OpenAI / Gemini
-    try {
-      if (process.env.OPENAI_API_KEY) {
-        // Real OpenAI vision call if configured
-        return await this._openAiAnalyze(filePath, metadata);
-      }
-      return this._mockAnalyze(filePath, metadata, patientContext);
-    } catch (err) {
-      console.warn(`[VisionService] Real provider failed (${err.message}). Falling back to mock.`);
-      return this._mockAnalyze(filePath, metadata, patientContext);
-    }
+    return this._offlineFallbackAnalyze(filePath, metadata, patientContext);
   }
 
-  _mockAnalyze(filePath, metadata, patientContext) {
-    const filename = (metadata.originalName || filePath || '').toLowerCase();
-    const title = (metadata.title || '').toLowerCase();
-    const desc = (metadata.description || '').toLowerCase();
-    const combined = `${filename} ${title} ${desc}`;
-
-    let people = metadata.people && metadata.people.length > 0 ? [...metadata.people] : [];
-    let scene = 'Personal memory photograph';
-    let objects = ['photograph', 'people', 'clothing'];
-    let description = 'A clear personal photograph captured in a joyful moment.';
-
-    if (combined.includes('wedding') || combined.includes('marriage') || combined.includes('bride') || combined.includes('groom')) {
-      scene = 'Traditional Wedding Ceremony';
-      objects = ['wedding attire', 'garlands', 'ceremonial stage', 'rings', 'guests'];
-      if (people.length === 0) people = ['Raj Kumar', 'Sunita Kumar'];
-      description = 'Wedding ceremony photograph showing Raj Kumar and Sunita Kumar in ceremonial attire, smiling warmly alongside family members.';
-    } else if (combined.includes('child') || combined.includes('school') || combined.includes('young') || combined.includes('baby')) {
-      scene = 'Early childhood school playground';
-      objects = ['school uniform', 'books', 'wooden bench', 'courtyard'];
-      if (people.length === 0) people = ['Raj Kumar', 'Anand (School Friend)'];
-      description = 'Vintage childhood photograph showing Raj Kumar in his school uniform standing outside Govt Model School Chandigarh.';
-    } else if (combined.includes('job') || combined.includes('office') || combined.includes('work') || combined.includes('desk')) {
-      scene = 'Modern Engineering Office';
-      objects = ['drafting table', 'blueprints', 'rotary phone', 'office desk'];
-      if (people.length === 0) people = ['Raj Kumar', 'Colleagues'];
-      description = 'First job photo showing Raj Kumar at his engineering design desk at Punjab State Electricity Board.';
-    } else if (combined.includes('travel') || combined.includes('shimla') || combined.includes('vacation') || combined.includes('trip')) {
-      scene = 'Mountain Hill Station';
-      objects = ['mountains', 'pine trees', 'warm woolen coats', 'toy train'];
-      if (people.length === 0) people = ['Raj Kumar', 'Sunita Kumar', 'Rahul (Son)'];
-      description = 'Family vacation photo in Shimla overlooking the scenic pine valleys.';
-    } else if (combined.includes('family') || combined.includes('birthday') || combined.includes('home')) {
-      scene = 'Family Living Room Celebration';
-      objects = ['birthday cake', 'tea cups', 'sofa', 'family portrait'];
-      if (people.length === 0) people = ['Raj Kumar', 'Sunita Kumar', 'Rahul Kumar', 'Pooja Kumar'];
-      description = 'Warm family gathering at home celebrating Raj Kumar surrounded by his children and wife.';
-    } else {
-      if (patientContext.name && !people.includes(patientContext.name)) {
-        people.push(patientContext.name);
-      }
-      if (metadata.location) {
-        scene += ` in ${metadata.location}`;
-      }
-      description = metadata.description || `Photographic memory documenting a meaningful life event in ${metadata.location || 'family home'}.`;
+  async _openAiAnalyze(filePath, metadata, patientContext) {
+    if (!fs.existsSync(filePath)) throw new Error('Image file not found on disk.');
+    const ext = path.extname(filePath).toLowerCase();
+    if (ext === '.svg') {
+      return this._analyzeSvgText(filePath, metadata, patientContext);
     }
 
+    const base64 = fs.readFileSync(filePath).toString('base64');
+    const mime = getMimeType(filePath);
+    const systemPrompt = `You are a careful visual memory analyst for an elderly care platform.
+Describe ONLY what is visibly present in the image and any caregiver-provided context.
+NEVER invent names, dates, or locations that are not supported by the image or context.
+Return strict JSON: { "people": string[], "objects": string[], "scene": string, "description": string, "confidenceScore": number }`;
+
+    const contextText = `Patient: ${patientContext.name || 'Unknown'}. Caregiver clues: Title="${metadata.title || ''}", Date="${metadata.approxDate || ''}", Location="${metadata.location || ''}", People="${(metadata.people || []).join(', ')}", Notes="${metadata.description || ''}".`;
+
+    const raw = await callOpenAIChat({
+      systemPrompt,
+      jsonMode: true,
+      userContent: [
+        { type: 'text', text: contextText },
+        { type: 'image_url', image_url: { url: `data:${mime};base64,${base64}` } }
+      ]
+    });
+
+    const parsed = JSON.parse(raw);
     return {
-      people: Array.from(new Set(people)),
-      objects,
-      scene,
-      description,
-      confidenceScore: 0.92,
+      people: Array.from(new Set([...(metadata.people || []), ...(parsed.people || [])])),
+      objects: parsed.objects || [],
+      scene: parsed.scene || 'Photograph',
+      description: parsed.description || metadata.description || 'Analyzed photograph.',
+      confidenceScore: typeof parsed.confidenceScore === 'number' ? parsed.confidenceScore : 0.85,
+      isMock: false
+    };
+  }
+
+  async _geminiAnalyze(filePath, metadata, patientContext) {
+    if (!fs.existsSync(filePath)) throw new Error('Image file not found on disk.');
+    const ext = path.extname(filePath).toLowerCase();
+    if (ext === '.svg') {
+      return this._analyzeSvgText(filePath, metadata, patientContext);
+    }
+
+    const base64 = fs.readFileSync(filePath).toString('base64');
+    const mime = getMimeType(filePath);
+    const systemPrompt = `You are a careful visual memory analyst for an elderly care platform.
+Describe ONLY what is visibly present in the image and any caregiver-provided context.
+NEVER invent names, dates, or locations. Return strict JSON:
+{ "people": string[], "objects": string[], "scene": string, "description": string, "confidenceScore": number }`;
+
+    const contextText = `Patient: ${patientContext.name || 'Unknown'}. Caregiver clues: Title="${metadata.title || ''}", Date="${metadata.approxDate || ''}", Location="${metadata.location || ''}", People="${(metadata.people || []).join(', ')}", Notes="${metadata.description || ''}".`;
+
+    const raw = await callGeminiGenerate({
+      systemPrompt,
+      jsonMode: true,
+      parts: [
+        { text: contextText },
+        { inlineData: { mimeType: mime, data: base64 } }
+      ]
+    });
+
+    const parsed = JSON.parse(raw);
+    return {
+      people: Array.from(new Set([...(metadata.people || []), ...(parsed.people || [])])),
+      objects: parsed.objects || [],
+      scene: parsed.scene || 'Photograph',
+      description: parsed.description || metadata.description || 'Analyzed photograph.',
+      confidenceScore: typeof parsed.confidenceScore === 'number' ? parsed.confidenceScore : 0.85,
+      isMock: false
+    };
+  }
+
+  _analyzeSvgText(filePath, metadata, patientContext) {
+    const svgContent = fs.readFileSync(filePath, 'utf8');
+    const textMatches = Array.from(svgContent.matchAll(/<text[^>]*>(.*?)<\/text>/gi))
+      .map((m) => m[1].replace(/<[^>]+>/g, '').replace(/&bull;/g, '•').replace(/&amp;/g, '&').trim())
+      .filter(Boolean);
+    const extracted = textMatches.join(' | ');
+    return {
+      people: metadata.people?.length ? [...metadata.people] : (patientContext.name ? [patientContext.name] : []),
+      objects: ['photograph', 'visual memory'],
+      scene: metadata.location ? `Scene at ${metadata.location}` : 'Personal memory photograph',
+      description: metadata.description || (extracted ? `Visual content: ${extracted}` : 'Uploaded SVG image.'),
+      confidenceScore: extracted ? 0.78 : 0.55,
       isMock: true
     };
   }
 
-  async _openAiAnalyze(filePath, metadata) {
-    // Basic placeholder for live OpenAI call if credentials are provided
-    return this._mockAnalyze(filePath, metadata, {});
+  _offlineFallbackAnalyze(filePath, metadata, patientContext) {
+    const ext = path.extname(filePath || '').toLowerCase();
+    if (ext === '.svg' && fs.existsSync(filePath)) {
+      return this._analyzeSvgText(filePath, metadata, patientContext);
+    }
+
+    const people = metadata.people && metadata.people.length > 0
+      ? [...metadata.people]
+      : (patientContext.name ? [patientContext.name] : []);
+    const hasClues = Boolean(metadata.description || metadata.title || metadata.location || people.length);
+
+    return {
+      people: Array.from(new Set(people)),
+      objects: ['photograph'],
+      scene: metadata.location ? `Photograph at ${metadata.location}` : 'Uploaded photograph (offline mode — visual inspection required)',
+      description: metadata.description
+        ? `${metadata.description} (Note: Live Vision AI is not configured; caregiver verification recommended.)`
+        : `Uploaded photograph "${metadata.title || metadata.originalName || 'image'}" (Live Vision AI not configured; please add or verify details).`,
+      confidenceScore: hasClues ? 0.6 : 0.4,
+      isMock: true,
+      uncertain: true
+    };
   }
 }
 

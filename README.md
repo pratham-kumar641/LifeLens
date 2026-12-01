@@ -18,7 +18,7 @@ The most critical component of LifeLens is the **Memory Builder** (Stage 4 of th
 
 ### Correlation Formula
 
-$$\text{Correlation Score} = 0.50 \cdot \text{PeopleOverlap} + 0.30 \cdot \text{DateCloseness} + 0.20 \cdot \text{LocationProximity} + 0.10 \cdot \text{SemanticOverlap}$$
+$$\text{Correlation Score} = 0.45 \cdot \text{PeopleOverlap} + 0.25 \cdot \text{DateCloseness} + 0.15 \cdot \text{LocationProximity} + 0.15 \cdot \text{SemanticOverlap}$$
 
 When the weighted correlation score meets or exceeds the threshold ($\ge 0.40$), the Memory Builder:
 1. Merges the new media asset into the matching `MemoryEvent`.
@@ -100,7 +100,7 @@ npm run install:all
 ```
 
 ### 2. Environment Configuration
-The backend includes a pre-configured `.env` file for local evaluation in Demo AI Mode. To customize:
+Copy the example environment file and configure your settings:
 ```bash
 cp backend/.env.example backend/.env
 ```
@@ -109,15 +109,17 @@ Key environment variables in `backend/.env`:
 ```env
 PORT=5000
 MONGODB_URI=mongodb://127.0.0.1:27017/lifelens
-JWT_SECRET=lifelens_super_secure_jwt_secret_key_2026_dementia_care
+JWT_SECRET=your_secure_random_secret_here
 VISION_PROVIDER=mock      # mock | openai | gemini
 SPEECH_PROVIDER=mock      # mock | openai | gemini
-OCR_PROVIDER=mock         # mock | tesseract | gemini
+OCR_PROVIDER=mock         # mock | gemini
 LLM_PROVIDER=mock         # mock | openai | gemini
-EMBEDDING_PROVIDER=mock   # mock | openai
+EMBEDDING_PROVIDER=mock   # mock | openai | gemini
 OPENAI_API_KEY=           # Optional: Provide to enable live OpenAI
 GEMINI_API_KEY=           # Optional: Provide to enable live Gemini
 MAX_UPLOAD_SIZE_MB=25
+FRONTEND_URL=http://localhost:5173
+ALLOW_DEMO_SEED=true
 ```
 
 ### 3. Seed Demo Data (Optional / Automated)
@@ -169,8 +171,8 @@ npm run dev
 1. **Strict Grounding / Zero Hallucination Guarantee:** The AI Memory Companion answers *only* from verified, caregiver-confirmed memory records. If the answer cannot be retrieved, the companion strictly returns:
    > *"I don't have enough information in your memories to answer that."*
 2. **Caregiver Review Gate (Stage 5):** Unconfirmed events (`caregiverReviewed: false`) are excluded from patient timelines and RAG chat retrieval until approved.
-3. **Password & Token Security:** Passwords hashed with `bcryptjs` (salt rounds: 10); JWT tokens scoped with role and patient ownership enforcement.
-4. **Input & Upload Sanitization:** Server-side MIME validation, 25MB file size limits, and parameterized ODM queries.
+3. **Password & Token Security:** Passwords hashed with `bcryptjs` (salt rounds: 10); JWT tokens scoped with role (`caregiver` vs `patient_mode`) and strict patient ownership enforcement across all patient, memory, AI, timeline, chat, and `/uploads/:filename` routes.
+4. **Input & Upload Sanitization:** Server-side extension + MIME validation, 25MB file size limits, auth rate limiting, CORS origin allowlisting, and parameterized ODM queries.
 
 ---
 

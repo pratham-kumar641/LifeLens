@@ -17,6 +17,11 @@ const memoryEventSchema = new mongoose.Schema({
     required: [true, 'Approximate date or year is required'],
     trim: true
   },
+  sortDate: {
+    type: Date,
+    default: null,
+    index: true
+  },
   lifeStage: {
     type: String,
     enum: ['childhood', 'education', 'career', 'marriage', 'family', 'travel', 'achievements', 'friends', 'other'],
@@ -51,6 +56,19 @@ const memoryEventSchema = new mongoose.Schema({
     type: Boolean,
     default: false,
     index: true
+  },
+  uncertainFields: [{
+    type: String,
+    trim: true
+  }],
+  conflicts: [{
+    field: String,
+    values: [String],
+    resolution: String
+  }],
+  needsVerificationReason: {
+    type: String,
+    default: ''
   },
   lastEditedBy: {
     type: String,

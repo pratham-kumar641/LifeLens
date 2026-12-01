@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   Layers,
   CheckCircle2,
@@ -34,6 +34,7 @@ const lifeStages = [
 
 const MemoriesPage = () => {
   const { id: patientId } = useParams();
+  const navigate = useNavigate();
 
   const [memories, setMemories] = useState([]);
   const [loading, setLoading] = useState(true);

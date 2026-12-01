@@ -11,7 +11,9 @@ import {
   UploadCloud,
   ChevronRight,
   Shield,
-  KeyRound
+  KeyRound,
+  Edit,
+  Trash2
 } from 'lucide-react';
 import { patientService } from '../services';
 import PatientModal from '../components/PatientModal';
@@ -46,6 +48,17 @@ const PatientsPage = () => {
       await patientService.createPatient(payload);
     }
     fetchPatients();
+  };
+
+  const handleDeletePatient = async (patient) => {
+    if (window.confirm(`Delete ${patient.name}'s profile and all associated memories?`)) {
+      try {
+        await patientService.deletePatient(patient._id);
+        fetchPatients();
+      } catch (err) {
+        alert('Failed to delete patient: ' + err.message);
+      }
+    }
   };
 
   if (loading) {
@@ -169,6 +182,23 @@ const PatientsPage = () => {
                   </Link>
 
                   <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => {
+                        setPatientToEdit(patient);
+                        setIsModalOpen(true);
+                      }}
+                      title="Edit patient"
+                      className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 rounded-lg transition cursor-pointer"
+                    >
+                      <Edit className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={() => handleDeletePatient(patient)}
+                      title="Delete patient"
+                      className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                     <Link
                       to={`/patients/${patient._id}/timeline`}
                       className="text-teal-700 hover:text-teal-900 bg-teal-100/60 px-2.5 py-1 rounded-lg flex items-center gap-1"

@@ -14,19 +14,31 @@ import {
   HelpCircle,
   Loader2,
   User,
-  HeartHandshake
+  HeartHandshake,
+  Languages,
+  Mic,
+  MicOff
 } from 'lucide-react';
 import { chatService, patientService } from '../services';
+import { getMediaUrl } from '../services/api';
 import { LoadingSpinner } from '../components/LoadingState';
 
-const samplePrompts = [
+const samplePromptsEn = [
   'Tell me about my wedding.',
   'Where did I work?',
   'Who was present at my wedding?',
   'Tell me about my childhood.',
   'What was my first job?',
-  'Who is Anand?',
-  'Tell me about my graduation.'
+  'Where did the family go on vacation?',
+  'How did the family celebrate Diwali?'
+];
+
+const samplePromptsHi = [
+  'मेरी शादी के बारे में बताइए।',
+  'मेरा बचपन कहाँ बीता?',
+  'मेरी पहली नौकरी क्या थी?',
+  'परिवार छुट्टियों में कहाँ गया था?',
+  'दिवाली कैसे मनाई गई?'
 ];
 
 const AICompanionPage = () => {
@@ -39,8 +51,14 @@ const AICompanionPage = () => {
   const [initialLoading, setInitialLoading] = useState(true);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [ttsEnabled, setTtsEnabled] = useState(true);
+  const [language, setLanguage] = useState('en'); // 'en' | 'hi'
+  const [isListening, setIsListening] = useState(false);
 
   const messagesEndRef = useRef(null);
+  const recognitionRef = useRef(null);
+  const speechSupported =
+    typeof window !== 'undefined' &&
+    Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -64,7 +82,17 @@ const AICompanionPage = () => {
             loaded.push({
               sender: 'assistant',
               text: h.answer,
-              sources: h.retrievedEventIds?.map(e => ({ title: e.eventName, date: e.date, location: e.location })),
+              sources: h.retrievedEventIds?.map(e => ({
+                title: e.eventName,
+                date: e.date,
+                location: e.location,
+                media: (e.sourceFiles || []).map(f => ({
+                  id: f._id,
+                  fileType: f.fileType,
+                  fileUrl: f.fileUrl,
+                  title: f.title || f.originalName
+                }))
+              })),
               timestamp: h.timestamp
             });
           });
@@ -93,11 +121,18 @@ const AICompanionPage = () => {
     scrollToBottom();
   }, [messages, loading]);
 
-  const speakText = (text) => {
+  const speakText = (text, langOverride = language) => {
     if (!('speechSynthesis' in window) || !ttsEnabled) return;
 
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
+    const targetLang = langOverride === 'hi' ? 'hi-IN' : 'en-US';
+    utterance.lang = targetLang;
+    const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+    const matchingVoice = voices.find((v) =>
+      v.lang.toLowerCase().startsWith(langOverride === 'hi' ? 'hi' : 'en')
+    );
+    if (matchingVoice) utterance.voice = matchingVoice;
     utterance.rate = 0.9; // Calm, slower pace for elderly comfort
     utterance.pitch = 1.0;
 
@@ -106,6 +141,35 @@ const AICompanionPage = () => {
     utterance.onerror = () => setIsSpeaking(false);
 
     window.speechSynthesis.speak(utterance);
+  };
+
+  const toggleVoiceInput = () => {
+    if (!speechSupported) return;
+    if (isListening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setIsListening(false);
+      return;
+    }
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const recognition = new SpeechRecognition();
+    recognition.lang = language === 'hi' ? 'hi-IN' : 'en-US';
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+
+    recognition.onstart = () => setIsListening(true);
+    recognition.onend = () => setIsListening(false);
+    recognition.onerror = () => setIsListening(false);
+    recognition.onresult = (event) => {
+      const transcript = event.results?.[0]?.[0]?.transcript;
+      if (transcript && transcript.trim()) {
+        setInputQuestion(transcript);
+        handleSend(transcript);
+      }
+    };
+
+    recognitionRef.current = recognition;
+    recognition.start();
   };
 
   const handleSend = async (questionText) => {
@@ -118,7 +182,7 @@ const AICompanionPage = () => {
     setLoading(true);
 
     try {
-      const res = await chatService.queryCompanion(patientId, q);
+      const res = await chatService.queryCompanion(patientId, q, 'patient', language);
       const assistantMsg = {
         sender: 'assistant',
         text: res.data.answer,
@@ -130,14 +194,17 @@ const AICompanionPage = () => {
 
       // Automatically speak response if TTS enabled
       if (ttsEnabled) {
-        speakText(res.data.answer);
+        speakText(res.data.answer, language);
       }
     } catch (err) {
       setMessages((prev) => [
         ...prev,
         {
           sender: 'assistant',
-          text: "I'm having a little trouble checking your memories right now. Please try asking again.",
+          text:
+            language === 'hi'
+              ? 'अभी आपकी यादें देखने में थोड़ी कठिनाई हो रही है। कृपया फिर से पूछें।'
+              : "I'm having a little trouble checking your memories right now. Please try asking again.",
           timestamp: new Date()
         }
       ]);
@@ -192,6 +259,29 @@ const AICompanionPage = () => {
         </div>
 
         <div className="flex items-center space-x-2">
+          {/* Language Selector: English / Hindi */}
+          <div className="flex items-center bg-white/10 border border-white/20 rounded-xl p-1 text-xs font-bold">
+            <Languages className="w-3.5 h-3.5 text-indigo-300 mx-1.5" />
+            <button
+              type="button"
+              onClick={() => setLanguage('en')}
+              className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                language === 'en' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              English
+            </button>
+            <button
+              type="button"
+              onClick={() => setLanguage('hi')}
+              className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                language === 'hi' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              हिंदी
+            </button>
+          </div>
+
           {/* Audio TTS toggle */}
           <button
             onClick={() => {
@@ -250,22 +340,59 @@ const AICompanionPage = () => {
                   {msg.text}
                 </div>
 
-                {/* Grounded Memory Sources Citations */}
+                {/* Grounded Memory Sources Citations & Related Media */}
                 {msg.sources && msg.sources.length > 0 && (
-                  <div className="flex items-center gap-1.5 flex-wrap text-[11px] pt-0.5">
-                    <span className="text-slate-400 font-bold flex items-center gap-1">
-                      <ShieldCheck className="w-3.5 h-3.5 text-teal-600" />
-                      Memory Sources:
-                    </span>
-                    {msg.sources.map((s, sIdx) => (
-                      <span
-                        key={sIdx}
-                        className="bg-indigo-50 text-indigo-800 font-bold px-2 py-0.5 rounded-md border border-indigo-100 flex items-center gap-1"
-                      >
-                        <span>{s.title}</span>
-                        {s.date && <span className="text-indigo-400 font-normal">({s.date})</span>}
+                  <div className="space-y-2 pt-0.5">
+                    <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+                      <span className="text-slate-400 font-bold flex items-center gap-1">
+                        <ShieldCheck className="w-3.5 h-3.5 text-teal-600" />
+                        Memory Sources:
                       </span>
-                    ))}
+                      {msg.sources.map((s, sIdx) => (
+                        <span
+                          key={sIdx}
+                          className="bg-indigo-50 text-indigo-800 font-bold px-2 py-0.5 rounded-md border border-indigo-100 flex items-center gap-1"
+                        >
+                          <span>{s.title}</span>
+                          {s.date && <span className="text-indigo-400 font-normal">({s.date})</span>}
+                        </span>
+                      ))}
+                    </div>
+
+                    {/* Related Photographs & Media from Retrieved Memories */}
+                    {msg.sources.some((s) => s.media && s.media.length > 0) && (
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        {msg.sources.flatMap((s) => s.media || []).slice(0, 4).map((m, mIdx) =>
+                          m.fileType === 'image' ? (
+                            <a
+                              key={m.id || mIdx}
+                              href={getMediaUrl(m.fileUrl)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="group block rounded-xl overflow-hidden border border-slate-200 shadow-2xs hover:border-indigo-400 transition"
+                              title={m.title || 'View related memory photo'}
+                            >
+                              <img
+                                src={getMediaUrl(m.fileUrl)}
+                                alt={m.title || 'Memory photo'}
+                                className="w-24 h-20 object-cover group-hover:scale-105 transition-transform"
+                              />
+                            </a>
+                          ) : (
+                            <a
+                              key={m.id || mIdx}
+                              href={getMediaUrl(m.fileUrl)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl text-[11px] font-semibold text-slate-700 hover:border-indigo-400 hover:text-indigo-700 transition flex items-center gap-1.5"
+                            >
+                              <span className="uppercase text-[10px] font-bold text-indigo-600">{m.fileType}</span>
+                              <span className="truncate max-w-[140px]">{m.title || 'Open file'}</span>
+                            </a>
+                          )
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -296,9 +423,9 @@ const AICompanionPage = () => {
         {/* Suggested Memory Question Chips */}
         <div className="px-6 py-2.5 bg-slate-50/80 border-t border-slate-100 flex items-center gap-1.5 overflow-x-auto text-xs">
           <span className="text-slate-400 font-bold text-[11px] whitespace-nowrap flex items-center gap-1 mr-1">
-            <Sparkles className="w-3 h-3 text-indigo-500" /> Ask:
+            <Sparkles className="w-3 h-3 text-indigo-500" /> {language === 'hi' ? 'पूछें:' : 'Ask:'}
           </span>
-          {samplePrompts.map((prompt, pIdx) => (
+          {(language === 'hi' ? samplePromptsHi : samplePromptsEn).map((prompt, pIdx) => (
             <button
               key={pIdx}
               onClick={() => handleSend(prompt)}
@@ -324,9 +451,29 @@ const AICompanionPage = () => {
               value={inputQuestion}
               onChange={(e) => setInputQuestion(e.target.value)}
               disabled={loading}
-              placeholder="Ask a question about your memories (e.g. 'Tell me about my wedding' or 'Where did I work?')..."
+              placeholder={
+                language === 'hi'
+                  ? 'अपनी यादों के बारे में पूछें (जैसे "मेरी शादी के बारे में बताइए")...'
+                  : "Ask a question about your memories (e.g. 'Tell me about my wedding' or 'Where did I work?')..."
+              }
               className="flex-1 px-4 py-3 rounded-2xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-medium"
             />
+
+            {speechSupported && (
+              <button
+                type="button"
+                onClick={toggleVoiceInput}
+                disabled={loading}
+                title={isListening ? 'Stop Listening' : language === 'hi' ? 'बोलकर पूछें' : 'Speak Your Question'}
+                className={`p-3 rounded-2xl shadow-sm transition cursor-pointer ${
+                  isListening
+                    ? 'bg-rose-600 text-white animate-pulse'
+                    : 'bg-teal-100 hover:bg-teal-200 text-teal-900'
+                }`}
+              >
+                {isListening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+              </button>
+            )}
 
             <button
               type="submit"

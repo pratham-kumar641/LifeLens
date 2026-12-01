@@ -1,77 +1,73 @@
+const fs = require('fs');
+const path = require('path');
+const { resolveProvider, getMimeType, callGeminiGenerate } = require('./providerClient');
+
 /**
- * OCR Service for Document Text Extraction (Pluggable PaddleOCR / Gemini / Mock)
+ * OCR Service for Document Text Extraction (Pluggable Gemini / Local Text / Honest Fallback)
  */
-
 class OcrService {
-  constructor() {
-    this.provider = process.env.OCR_PROVIDER || 'mock';
-  }
-
   async extractText(filePath, metadata = {}, patientContext = {}) {
-    const activeProvider = (this.provider === 'mock' || (!process.env.OPENAI_API_KEY && !process.env.GEMINI_API_KEY))
-      ? 'mock'
-      : this.provider;
+    const ext = path.extname(filePath || '').toLowerCase();
 
+    // Always extract real text from plain text or SVG files directly
+    if (fs.existsSync(filePath) && (ext === '.txt' || ext === '.svg')) {
+      const content = fs.readFileSync(filePath, 'utf8');
+      const cleaned = ext === '.svg'
+        ? Array.from(content.matchAll(/<text[^>]*>(.*?)<\/text>/gi))
+            .map((m) => m[1].replace(/<[^>]+>/g, '').replace(/&bull;/g, '•').replace(/&amp;/g, '&').trim())
+            .filter(Boolean)
+            .join('\n')
+        : content.trim();
+
+      if (cleaned) {
+        return {
+          text: cleaned,
+          confidenceScore: 0.9,
+          isMock: false
+        };
+      }
+    }
+
+    const activeProvider = resolveProvider(process.env.OCR_PROVIDER || 'mock');
     console.log(`[OcrService] Running document text extraction using provider: ${activeProvider}`);
 
-    if (activeProvider === 'mock') {
-      return this._mockExtractText(filePath, metadata, patientContext);
+    if (activeProvider === 'gemini' && fs.existsSync(filePath)) {
+      try {
+        const base64 = fs.readFileSync(filePath).toString('base64');
+        const mime = getMimeType(filePath);
+        const raw = await callGeminiGenerate({
+          systemPrompt: 'Extract all readable text from this document accurately without inventing missing details. Return strict JSON: { "text": string, "confidenceScore": number }',
+          jsonMode: true,
+          parts: [
+            { text: `Document for ${patientContext.name || 'patient'}: ${metadata.title || ''}` },
+            { inlineData: { mimeType: mime, data: base64 } }
+          ]
+        });
+        const parsed = JSON.parse(raw);
+        return {
+          text: parsed.text || '',
+          confidenceScore: typeof parsed.confidenceScore === 'number' ? parsed.confidenceScore : 0.88,
+          isMock: false
+        };
+      } catch (err) {
+        console.warn(`[OcrService] Gemini OCR failed (${err.message}). Falling back to offline mode.`);
+      }
     }
 
-    try {
-      return this._mockExtractText(filePath, metadata, patientContext);
-    } catch (err) {
-      console.warn(`[OcrService] Real provider failed (${err.message}). Falling back to mock.`);
-      return this._mockExtractText(filePath, metadata, patientContext);
-    }
+    return this._offlineFallbackExtract(metadata);
   }
 
-  _mockExtractText(filePath, metadata, patientContext) {
-    const filename = (metadata.originalName || filePath || '').toLowerCase();
-    const title = (metadata.title || '').toLowerCase();
-    const desc = (metadata.description || '').toLowerCase();
-    const combined = `${filename} ${title} ${desc}`;
-
-    let text = '';
-
-    if (combined.includes('marriage') || combined.includes('certificate') || combined.includes('wedding')) {
-      text = `OFFICIAL REGISTRAR OF MARRIAGES - UNION TERRITORY CHANDIGARH
-Certificate of Marriage Registration
-Registration No: CHD/MR/1985/0429
-Date of Solemnization: 15th February 1985
-Groom: Raj Kumar, S/o H.R. Kumar, Residing at Sector 22-A, Chandigarh
-Bride: Sunita Devi, D/o K.L. Sharma, Residing at Sector 19, Chandigarh
-Place of Marriage: Community Hall, Sector 23, Chandigarh
-Witnesses: Anand Swaroop, R.P. Verma
-Registrar Signature & Official Seal of Chandigarh Administration`;
-    } else if (combined.includes('degree') || combined.includes('diploma') || combined.includes('college') || combined.includes('punjab engineering')) {
-      text = `PUNJAB ENGINEERING COLLEGE (PEC), CHANDIGARH
-Bachelor of Science in Electrical Engineering (Honours)
-This is to certify that Raj Kumar has successfully completed all academic requirements with First Class Distinction in July 1979.
-Dean of Academic Affairs & Chancellor`;
-    } else if (combined.includes('appointment') || combined.includes('offer') || combined.includes('promotion') || combined.includes('job')) {
-      text = `PUNJAB STATE ELECTRICITY BOARD (PSEB)
-Head Office: The Mall, Patiala / Sub-Division Sector 17 Chandigarh
-Order No: PSEB/EST/1980/104
-Date: 12th August 1980
-Subject: Offer of Appointment for the Post of Assistant Engineer
-To: Mr. Raj Kumar, Chandigarh
-You are hereby appointed to the cadre of Assistant Electrical Engineer with immediate effect.`;
-    } else if (combined.includes('award') || combined.includes('excellence') || combined.includes('achievement')) {
-      text = `CHANDIGARH INDUSTRIAL DEVELOPMENT FORUM
-Distinguished Public Service Award 2005
-Conferred upon Mr. Raj Kumar, Superintending Engineer
-For outstanding contributions to the modernization of the North Northern Power Grid.`;
-    } else {
-      text = metadata.description
-        ? `Document Content Summary:\nTitle: ${metadata.title || 'Personal Record'}\nDetails: ${metadata.description}\nAssociated Location: ${metadata.location || 'Chandigarh'}\nDate: ${metadata.approxDate || 'Recorded Date'}`
-        : `Official Document record associated with ${metadata.title || 'personal records'}.`;
-    }
+  _offlineFallbackExtract(metadata) {
+    const hasDesc = Boolean(metadata.description && metadata.description.trim());
+    const text = hasDesc
+      ? `Document "${metadata.title || metadata.originalName || 'record'}": ${metadata.description}`
+      : `Document "${metadata.title || metadata.originalName || 'record'}" uploaded. Live OCR is not configured for binary documents; caregiver verification required.`;
 
     return {
       text,
-      confidenceScore: 0.96,
-      isMock: true
+      confidenceScore: hasDesc ? 0.55 : 0.35,
+      isMock: true,
+      uncertain: true
     };
   }
 }

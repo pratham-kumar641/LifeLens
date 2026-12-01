@@ -2,24 +2,26 @@ const MemoryEvent = require('../models/MemoryEvent');
 const MediaFile = require('../models/MediaFile');
 const embeddingService = require('../services/ai/embeddingService');
 const vectorStore = require('../services/ai/vectorStore');
-const memoryBuilder = require('../services/ai/memoryBuilder');
+const { verifyPatientOwnership } = require('../middleware/authMiddleware');
+const { parseMemoryDate } = require('../utils/dateParser');
 
 exports.getMemories = async (req, res, next) => {
   try {
     const { patientId } = req.params;
-    const { reviewed, lifeStage, search } = req.query;
+    const { reviewed, lifeStage } = req.query;
 
     const filter = { patientId };
-    if (reviewed !== undefined) {
+    if (req.patientAccess) {
+      // Patients in patient_mode may only view caregiver-confirmed memories
+      filter.caregiverReviewed = true;
+    } else if (reviewed !== undefined) {
       filter.caregiverReviewed = reviewed === 'true';
     }
     if (lifeStage) {
       filter.lifeStage = lifeStage;
     }
 
-    let query = MemoryEvent.find(filter).populate('sourceFiles').sort({ createdAt: -1 });
-
-    const memories = await query;
+    const memories = await MemoryEvent.find(filter).populate('sourceFiles').sort({ sortDate: 1, createdAt: -1 });
 
     res.status(200).json({
       success: true,
@@ -37,6 +39,15 @@ exports.getMemoryById = async (req, res, next) => {
     if (!memory) {
       return res.status(404).json({
         error: { message: 'Memory event not found.', code: 'MEMORY_NOT_FOUND' }
+      });
+    }
+
+    const patient = await verifyPatientOwnership(req, res, memory.patientId);
+    if (!patient) return;
+
+    if (req.patientAccess && !memory.caregiverReviewed) {
+      return res.status(403).json({
+        error: { message: 'Unverified memory cannot be accessed in patient mode.', code: 'FORBIDDEN' }
       });
     }
 
@@ -58,6 +69,9 @@ exports.updateMemory = async (req, res, next) => {
       });
     }
 
+    const patient = await verifyPatientOwnership(req, res, memory.patientId);
+    if (!patient) return;
+
     const {
       eventName,
       date,
@@ -69,7 +83,10 @@ exports.updateMemory = async (req, res, next) => {
     } = req.body;
 
     if (eventName) memory.eventName = eventName;
-    if (date) memory.date = date;
+    if (date) {
+      memory.date = date;
+      memory.sortDate = parseMemoryDate(date);
+    }
     if (lifeStage) memory.lifeStage = lifeStage;
     if (location !== undefined) memory.location = location;
     if (summary) memory.summary = summary;
@@ -78,6 +95,9 @@ exports.updateMemory = async (req, res, next) => {
       memory.people = Array.isArray(people) ? people : people.split(',').map(s => s.trim()).filter(Boolean);
     }
 
+    memory.uncertainFields = [];
+    memory.conflicts = [];
+    memory.needsVerificationReason = '';
     memory.lastEditedBy = req.user?.name || 'Caregiver';
 
     // Re-generate embedding on update
@@ -104,7 +124,13 @@ exports.confirmMemory = async (req, res, next) => {
       });
     }
 
+    const patient = await verifyPatientOwnership(req, res, memory.patientId);
+    if (!patient) return;
+
     memory.caregiverReviewed = true;
+    memory.verificationStatus = 'verified';
+    memory.uncertainFields = [];
+    memory.needsVerificationReason = '';
     memory.lastEditedBy = req.user?.name || 'Caregiver (Approved)';
 
     // Ensure embedding is generated and up to date for vector store
@@ -128,7 +154,8 @@ exports.confirmMemory = async (req, res, next) => {
 exports.searchMemories = async (req, res, next) => {
   try {
     const { patientId } = req.params;
-    const { q, category, onlyConfirmed = 'false' } = req.query;
+    const { q, category } = req.query;
+    const onlyConfirmed = req.patientAccess ? 'true' : (req.query.onlyConfirmed || 'false');
 
     if (!q || !q.trim()) {
       const filter = { patientId };
@@ -206,6 +233,9 @@ exports.deleteMemory = async (req, res, next) => {
         error: { message: 'Memory event not found.', code: 'MEMORY_NOT_FOUND' }
       });
     }
+
+    const patient = await verifyPatientOwnership(req, res, memory.patientId);
+    if (!patient) return;
 
     await MemoryEvent.findByIdAndDelete(req.params.id);
 

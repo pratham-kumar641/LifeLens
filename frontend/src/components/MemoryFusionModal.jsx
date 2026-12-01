@@ -1,5 +1,6 @@
 import React from 'react';
-import { X, Layers, Sparkles, FileText, Image as ImageIcon, Volume2, ArrowRight, ShieldCheck } from 'lucide-react';
+import { X, Layers, Sparkles, FileText, Image as ImageIcon, Volume2, ExternalLink, ShieldCheck } from 'lucide-react';
+import { getMediaUrl } from '../services/api';
 
 const MemoryFusionModal = ({ memory, onClose }) => {
   if (!memory) return null;
@@ -39,7 +40,7 @@ const MemoryFusionModal = ({ memory, onClose }) => {
             <span>Weighted Correlation Formula:</span>
           </div>
           <code className="block bg-white/80 p-2.5 rounded-xl border border-indigo-200 font-mono text-[11px] text-indigo-950 font-bold">
-            Score = (0.50 &times; People) + (0.30 &times; Date) + (0.20 &times; Location) + (0.10 &times; Semantics)
+            Score = (0.45 &times; People) + (0.25 &times; Date) + (0.15 &times; Location) + (0.15 &times; Semantics)
           </code>
           <p className="text-[11px] text-slate-600 leading-relaxed">
             When multiple uploaded files clear the fusion threshold (&ge; 0.40), the Memory Builder synthesizes them into a single coherent Memory Event while preserving all original evidence traces.
@@ -77,7 +78,20 @@ const MemoryFusionModal = ({ memory, onClose }) => {
 
                 <div className="pt-2 border-t border-slate-200/60 text-[10px] text-slate-500 flex items-center justify-between font-medium">
                   <span>{file.approxDate || memory.date}</span>
-                  <span>{file.location || memory.location}</span>
+                  <div className="flex items-center gap-2">
+                    <span>{file.location || memory.location}</span>
+                    {file.fileUrl && (
+                      <a
+                        href={getMediaUrl(file.fileUrl)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Open source file"
+                        className="text-indigo-600 hover:text-indigo-800"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                  </div>
                 </div>
               </div>
             ))}

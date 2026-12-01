@@ -19,11 +19,13 @@ const storage = multer.diskStorage({
 });
 
 const fileFilter = (req, file, cb) => {
-  const allowedTypes = /jpeg|jpg|png|webp|gif|mp3|wav|ogg|m4a|mp4|webm|mov|pdf|doc|docx|txt/;
-  const ext = path.extname(file.originalname).toLowerCase().replace('.', '');
-  const mime = file.mimetype;
+  const allowedExtRegex = /^(jpeg|jpg|png|webp|gif|svg|mp3|wav|ogg|m4a|mp4|webm|mov|pdf|doc|docx|txt)$/;
+  const allowedMimeRegex = /^(image\/(jpeg|jpg|png|webp|gif|svg\+xml)|audio\/(mpeg|mp3|wav|x-wav|ogg|mp4|m4a|webm)|video\/(mp4|webm|quicktime)|application\/(pdf|msword|vnd\.openxmlformats-officedocument\.wordprocessingml\.document)|text\/plain)$/;
 
-  if (allowedTypes.test(ext) || allowedTypes.test(mime)) {
+  const ext = path.extname(file.originalname).toLowerCase().replace('.', '');
+  const mime = (file.mimetype || '').toLowerCase();
+
+  if (allowedExtRegex.test(ext) && (allowedMimeRegex.test(mime) || mime === 'application/octet-stream')) {
     cb(null, true);
   } else {
     cb(new Error(`Unsupported file format (${ext || mime}). Please upload images, audio, video, or documents.`));

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 540" width="800" height="540">
+  <rect width="800" height="540" fill="#f5f3ff" />
+  <rect x="24" y="24" width="752" height="492" rx="24" fill="#ffffff" stroke="#7c3aed" stroke-width="4" />
+  <rect x="24" y="24" width="752" height="54" rx="18" fill="#7c3aed" />
+  <text x="400" y="58" font-family="system-ui, -apple-system, sans-serif" font-size="18" font-weight="800" fill="#ffffff" text-anchor="middle">
+    LIFELENS MEMORY ARCHIVE • 2012
+  </text>
+  <circle cx="400" cy="215" r="78" fill="#f5f3ff" stroke="#7c3aed" stroke-width="3" />
+  <circle cx="400" cy="195" r="28" fill="#7c3aed" opacity="0.85" />
+  <path d="M352 268 C352 232, 448 232, 448 268 Z" fill="#7c3aed" opacity="0.75" />
+  <text x="400" y="340" font-family="system-ui, -apple-system, sans-serif" font-size="30" font-weight="800" fill="#0f172a" text-anchor="middle">
+    Retirement Celebration (2012)
+  </text>
+  <text x="400" y="382" font-family="system-ui, -apple-system, sans-serif" font-size="19" font-weight="600" fill="#7c3aed" text-anchor="middle">
+    Teaching Retirement Farewell Celebration
+  </text>
+  <text x="400" y="422" font-family="system-ui, -apple-system, sans-serif" font-size="16" fill="#475569" text-anchor="middle">
+    Location: Chandigarh, India • People: Rajesh Sharma, Colleagues, Students
+  </text>
+  <text x="400" y="476" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#94a3b8" text-anchor="middle">
+    Generated placeholder image (external image-generation service unavailable)
+  </text>
+</svg>
